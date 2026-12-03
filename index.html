@@ -1760,8 +1760,11 @@ table.tbl tr:last-child td{border-bottom:none}
     
     <div style="position:relative; width:100%; border-radius:14px; overflow:hidden; box-shadow:0 4px 16px rgba(0,0,0,0.12); margin-bottom:12px; border:1px solid #fed7aa; flex-shrink:1;">
       <img src="assets/anniversary_banner.jpg" alt="Work Anniversary Banner" style="width:100%; height:auto; display:block; aspect-ratio:682/1024; object-fit:contain;">
-      <div id="anniv-emp-name" style="position:absolute; top:48.0%; left:6%; width:88%; height:4.5%; display:flex; align-items:center; justify-content:center; text-align:center; font-family:'Cinzel','Outfit','Times New Roman',serif; font-size:15px; font-weight:800; color:#001A4E; text-transform:uppercase; letter-spacing:0.5px; line-height:1.1; pointer-events:none;"></div>
-      <div id="anniv-emp-years" style="position:absolute; top:54.0%; left:24%; width:52%; height:12.5%; display:flex; align-items:center; justify-content:center; text-align:center; font-family:'Outfit','Arial Black',sans-serif; font-weight:900; font-size:56px; background:linear-gradient(180deg, #FFF9C4 0%, #FFD54F 30%, #FFA000 65%, #B76E00 100%); -webkit-background-clip:text; -webkit-text-fill-color:transparent; filter:drop-shadow(0 3px 2px rgba(120,53,15,0.45)) drop-shadow(0 6px 12px rgba(0,0,0,0.2)); line-height:1; pointer-events:none;"></div>
+      <div id="anniv-overlay-content" style="position:absolute; top:46.8%; left:6%; width:88%; height:6.6%; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; pointer-events:none;">
+        <div id="anniv-emp-name" style="font-family:'Cinzel','Outfit','Times New Roman',serif; font-size:14.5px; font-weight:800; color:#001A4E; text-transform:uppercase; letter-spacing:0.4px; line-height:1.1; text-shadow:0 1px 1px rgba(255,255,255,0.85);"></div>
+        <div id="anniv-emp-sub" style="font-family:'Inter',sans-serif; font-size:9.5px; font-weight:700; color:#78350F; letter-spacing:0.35px; line-height:1.1; margin-top:2px; text-transform:uppercase;"></div>
+      </div>
+      <div id="anniv-emp-years" style="position:absolute; top:54.4%; left:24%; width:52%; height:12.2%; display:flex; align-items:center; justify-content:center; text-align:center; font-family:'Outfit','Arial Black',sans-serif; font-weight:900; font-size:56px; background:linear-gradient(180deg, #FFF9C4 0%, #FFD54F 30%, #FFA000 65%, #B76E00 100%); -webkit-background-clip:text; -webkit-text-fill-color:transparent; filter:drop-shadow(0 3px 2px rgba(120,53,15,0.45)) drop-shadow(0 6px 12px rgba(0,0,0,0.2)); line-height:1; pointer-events:none;"></div>
     </div>
     
     <button class="btn primary" style="width:100%; padding:11px 16px; font-size:14px; font-weight:700; border-radius:10px; background:linear-gradient(135deg, #001a72 0%, #1e3a8a 100%); color:#fff; cursor:pointer; border:none; box-shadow:0 4px 12px rgba(0,26,114,0.35); flex-shrink:0;" onclick="acknowledgeAnniversaryModal()">Congratulate & Continue</button>
@@ -18842,20 +18845,26 @@ function showNextCelebrationModal() {
   } else if (activeCelebration.type === 'anniversary') {
     var overlay = document.getElementById('anniversary-overlay');
     var nameEl = document.getElementById('anniv-emp-name');
+    var subEl = document.getElementById('anniv-emp-sub');
     var yearsEl = document.getElementById('anniv-emp-years');
     if (!overlay || !nameEl || !yearsEl) return;
 
     var emp = activeCelebration.emp;
     nameEl.textContent = emp.name || emp.id;
+    if (subEl) {
+      var roleDesig = emp.designation || (emp.role === 'manager' ? 'MANAGER' : 'BE');
+      var territory = emp.area || emp.state || '';
+      subEl.textContent = territory ? (roleDesig + ' • ' + territory) : roleDesig;
+    }
     yearsEl.textContent = String(activeCelebration.years || '1');
 
     var nameLen = (emp.name || '').length;
     if (nameLen > 24) {
-      nameEl.style.fontSize = '12px';
+      nameEl.style.fontSize = '11.5px';
     } else if (nameLen > 18) {
-      nameEl.style.fontSize = '13.5px';
+      nameEl.style.fontSize = '13px';
     } else {
-      nameEl.style.fontSize = '15px';
+      nameEl.style.fontSize = '14.5px';
     }
 
     overlay.style.setProperty('display', 'flex', 'important');

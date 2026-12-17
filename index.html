@@ -2622,7 +2622,7 @@ async function initSupabaseData(isSilent) {
       samplesInv, giftsInv, inputsInv, stockists, announcements,
       attendanceData, weeklyOffData, holData
     ] = await Promise.all([
-      fetchAllFromSupabase('doctors', scopedByEmployee('assign_to')),
+      fetchAllFromSupabase('doctors', scopedByEmployee('assign_to', { maxPages: 100 })),
       fetchAllFromSupabase('chemists', scopedByEmployee('assign_to')),
       fetchAllFromSupabase('reports', scopedByEmployee('emp_id', {
         select: REPORTS_SELECT_CLAUSE,
@@ -13062,6 +13062,47 @@ function editDoctor(id){
   document.getElementById('modal-add-doc').classList.add('on');
 }
 
+async function pushDoctorsSubsetToSupabase(docsList) {
+  if (!useSupabase || !supabase || !Array.isArray(docsList) || docsList.length === 0) return true;
+  try {
+    var activeEmpIds = new Set((DB.employees || []).map(function(e) { return String(e && e.id || '').toUpperCase().trim(); }).filter(Boolean));
+    var rows = docsList.map(function(d) {
+      var assignTo = d.assignTo || null;
+      if (assignTo) {
+        var normList = String(assignTo).toUpperCase().trim().split(',').map(function(s) { return s.trim(); }).filter(Boolean);
+        var validList = activeEmpIds.size > 0 ? normList.filter(function(a) { return activeEmpIds.has(a); }) : normList;
+        assignTo = validList.length > 0 ? validList.join(',') : null;
+      }
+      return {
+        id: d.id,
+        code: d.code || '',
+        name: d.name || '',
+        be_name: d.beName || '',
+        hq: d.hq || '',
+        manager_name: d.managerName || '',
+        spec: d.spec || '',
+        qual: d.qual || '',
+        address: d.address || '',
+        city: d.city || '',
+        area: d.area || '',
+        state: d.state || '',
+        territory_type: d.territoryType || '',
+        phone: d.phone || '',
+        assign_to: assignTo,
+        status: d.status || 'Active'
+      };
+    });
+    await upsertInBatches('doctors', rows, 200);
+    clearLocalAssignTo('doctors');
+    clearLocalManagerName('doctors');
+    return true;
+  } catch (err) {
+    console.error('pushDoctorsSubsetToSupabase error:', err);
+    showToast('⚠️ Cloud save failed for doctors: ' + (err && (err.message || err.details) || err), 6000);
+    return false;
+  }
+}
+
 function saveDoctor(){
   var id=document.getElementById('md-id').value;
   var code=document.getElementById('md-code').value.trim();
@@ -13069,10 +13110,11 @@ function saveDoctor(){
   
   if(!code||!name){showToast('Doctor Code and Name required!');return;}
   
+  var savedDoc = null;
   if(!id){
     // New
     var docId = 'D'+Date.now();
-    DB.doctors.push({
+    savedDoc = {
       id: docId,
       code: code,
       name: name,
@@ -13089,7 +13131,8 @@ function saveDoctor(){
       phone: document.getElementById('md-phone').value.trim(),
       assignTo: document.getElementById('md-assign').value,
       status: document.getElementById('md-status').value
-    });
+    };
+    DB.doctors.push(savedDoc);
     persistLocalAssignTo('doctors', docId, document.getElementById('md-assign').value);
   } else {
     // Edit
@@ -13110,18 +13153,19 @@ function saveDoctor(){
       doc.phone=document.getElementById('md-phone').value.trim();
       doc.assignTo=document.getElementById('md-assign').value;
       persistLocalAssignTo('doctors', doc.id, doc.assignTo);
-      persistLocalAssignTo('doctors', doc.id, doc.assignTo);
       doc.status=document.getElementById('md-status').value;
+      savedDoc = doc;
     }
   }
   
-  saveDB();
-  if (typeof syncSupabaseDatabase === 'function') {
-    if (_saveDBSyncTimer) { clearTimeout(_saveDBSyncTimer); _saveDBSyncTimer = null; }
-    syncSupabaseDatabase();
+  saveDB(true);
+  if (savedDoc) {
+    pushDoctorsSubsetToSupabase([savedDoc]).then(function(ok) {
+      if (ok) showToast('Doctor record saved to cloud!', 2500);
+    });
   }
   closeModal('modal-add-doc');
-  showToast('Doctor record saved successfully.');
+  showToast('Doctor record saved.');
   renderAdminDocList();
 }
 
@@ -13275,9 +13319,12 @@ function uploadDoctors(inp){
     });
     var untouched = DB.doctors.filter(function(d){ return !touchedCodes.includes(d.code); });
     DB.doctors = newDocs.concat(untouched);
-    saveDB();
-    showToast(added+' Doctor records processed successfully!');
+    saveDB(true);
+    showToast('Saving ' + added + ' doctor records to cloud...', 3000);
     renderAdminDocList();
+    pushDoctorsSubsetToSupabase(newDocs).then(function(ok) {
+      if (ok) showToast('✅ ' + added + ' Doctor records saved to cloud!', 4000);
+    });
   };
   reader.readAsText(file);
   inp.value='';
@@ -13777,6 +13824,7 @@ function bulkReassignSelectedDoctors() {
     mgr = DB.employees.find(function(m) { return String(m.id||'').toUpperCase() === String(emp.managerId).toUpperCase(); });
   }
   
+  var updatedDocs = [];
   DB.doctors.forEach(function(d) {
     if (idsToUpdate.includes(d.id)) {
       d.assignTo = newEmpId;
@@ -13793,13 +13841,16 @@ function bulkReassignSelectedDoctors() {
         d.managerName = '';
       }
       persistLocalAssignTo('doctors', d.id, newEmpId);
+      updatedDocs.push(d);
     }
   });
-  saveDB();
-  if (typeof syncSupabaseDatabase === 'function') syncSupabaseDatabase();
+  saveDB(true);
+  pushDoctorsSubsetToSupabase(updatedDocs).then(function(ok) {
+    if (ok) showToast('✅ ' + idsToUpdate.length + ' doctors reassigned & saved to cloud!', 3500);
+  });
   selectedDocs.clear();
   renderAdminDocList();
-  showToast(idsToUpdate.length + ' doctors reassigned successfully.');
+  showToast(idsToUpdate.length + ' doctors reassigned. Saving to cloud...');
 }
 
 function bulkChangeManagerSelectedDoctors() {
@@ -13808,17 +13859,21 @@ function bulkChangeManagerSelectedDoctors() {
   if (newMgrName === null) return;
   newMgrName = newMgrName.trim();
   var idsToUpdate = Array.from(selectedDocs);
+  var updatedDocs = [];
   DB.doctors.forEach(function(d) {
     if (idsToUpdate.includes(d.id)) {
       d.managerName = newMgrName;
       persistLocalManagerName('doctors', d.id, newMgrName);
+      updatedDocs.push(d);
     }
   });
-  saveDB();
-  if (typeof syncSupabaseDatabase === 'function') syncSupabaseDatabase();
+  saveDB(true);
+  pushDoctorsSubsetToSupabase(updatedDocs).then(function(ok) {
+    if (ok) showToast('✅ ' + idsToUpdate.length + ' doctors reporting manager saved to cloud!', 3500);
+  });
   selectedDocs.clear();
   renderAdminDocList();
-  showToast(idsToUpdate.length + ' doctors reporting manager updated successfully.');
+  showToast(idsToUpdate.length + ' doctors reporting manager updated. Saving to cloud...');
 }
 
 async function bulkDeleteSelectedDoctors() {

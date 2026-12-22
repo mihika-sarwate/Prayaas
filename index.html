@@ -5046,9 +5046,11 @@ function clearLocalAssignTo(entityType) {
     }
 
 
-    // Sync Reports
+    // Sync Reports (only locally-created/edited pending reports so deleted reports are never resurrected from stale browser caches)
     try {
-      var reportsToSync = DB.reports || [];
+      var reportsToSync = (DB.reports || []).filter(function(r) {
+        return r && r.id && typeof _pendingLocalReportIds !== 'undefined' && _pendingLocalReportIds.has(String(r.id));
+      });
       if (typeof SESSION !== 'undefined' && SESSION && SESSION.user && SESSION.user.role !== 'admin') {
         var currentUserId = String(SESSION.user.id || '').toUpperCase();
         reportsToSync = reportsToSync.filter(function(r) {

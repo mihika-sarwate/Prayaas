@@ -2832,14 +2832,14 @@ async function initSupabaseData(isSilent) {
         
         var cloudIds = new Set(cloudDocs.map(function(d){ return String(d.id); }));
         var missingLocal = localDocs.filter(function(d) {
-          return !cloudIds.has(String(d.id)) && !_pendingDeletedDocIds.has(String(d.id));
+          return !cloudIds.has(String(d.id)) && !_pendingDeletedDocIds.has(String(d.id)) && typeof _pendingLocalDocIds !== 'undefined' && _pendingLocalDocIds.has(String(d.id));
         });
         
         var mergedDocs = cloudDocs.concat(missingLocal);
         
         if (missingLocal.length > 0) {
           console.warn('Preserving ' + missingLocal.length + ' unsynced local doctors. Triggering re-sync.');
-          setTimeout(function() { if (typeof syncSupabaseDatabase === 'function') syncSupabaseDatabase(); }, 2000);
+          setTimeout(function() { if (typeof pushDoctorsSubsetToSupabase === 'function') pushDoctorsSubsetToSupabase(missingLocal); }, 2000);
         }
         return mergedDocs;
       })(),
@@ -4091,6 +4091,7 @@ var hasInitializedData = false;
 // The poller must NOT overwrite these with stale cloud data.
 var _pendingDeletedEmpIds = new Set(); // IDs that were deleted locally
 var _pendingDeletedDocIds = new Set(); // Doctor tombstones
+var _pendingLocalDocIds = new Set();   // Doctor IDs added/edited locally but not yet confirmed in cloud
 var _pendingLocalEmpIds = new Set();   // IDs whose data was changed locally (block/unblock/edit)
 var _pendingLocalReportIds = new Set(); // Report IDs submitted locally but not yet confirmed in cloud
 try {
@@ -4859,51 +4860,14 @@ function clearLocalAssignTo(entityType) {
 
     // Sync Doctors, Chemists, Stockists (Admins only)
     if (SESSION.user && SESSION.user.role === 'admin') {
-      // Sync Doctors
+      // Sync Doctors (only locally pending doctors so deleted doctors are never resurrected from stale caches)
       try {
-        const dbDocs = DB.doctors.map(d => {
-          var assignTo = d.assignTo || null;
-          if (assignTo) {
-            var normAssignStr = String(assignTo).toUpperCase().trim();
-            var normAssignList = normAssignStr.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
-            var validList = [];
-            
-            if (normAssignList.length > 0) {
-              normAssignList.forEach(function(a) {
-                if (activeEmpIds.size > 0) {
-                  if (activeEmpIds.has(a)) validList.push(a);
-                } else {
-                  if (DB.employees.find(x => String(x.id || '').toUpperCase().trim() === a)) validList.push(a);
-                }
-              });
-              if (activeEmpIds.size === 0 && (!DB.employees || DB.employees.length === 0)) {
-                validList = normAssignList;
-              }
-            }
-            assignTo = validList.length > 0 ? validList.join(',') : null;
-          }
-          return {
-            id: d.id || undefined,
-            code: d.code || '',
-            name: d.name || '',
-            be_name: d.beName || '',
-            hq: d.hq || '',
-            manager_name: d.managerName || '',
-            spec: d.spec || '',
-            qual: d.qual || '',
-            address: d.address || '',
-            city: d.city || '',
-            area: d.area || '',
-            state: d.state || '',
-            territory_type: d.territoryType || '',
-            phone: d.phone || '',
-            assign_to: assignTo,
-            status: d.status || 'active'
-          };
+        var docsToSync = (DB.doctors || []).filter(function(d) {
+          return d && d.id && typeof _pendingLocalDocIds !== 'undefined' && _pendingLocalDocIds.has(String(d.id));
         });
-        await upsertInBatches('doctors', dbDocs);
-        clearLocalAssignTo('doctors');
-        clearLocalManagerName('doctors');
+        if (docsToSync.length > 0) {
+          await pushDoctorsSubsetToSupabase(docsToSync);
+        }
         // Automatic deletion reconciliation is disabled because it downloads the entire table, causing extreme slowdowns
         // await reconcileSupabaseRows('doctors', DB.doctors, function(row) {
         //   return String(row.id || '').toUpperCase();
@@ -13065,7 +13029,11 @@ function editDoctor(id){
 }
 
 async function pushDoctorsSubsetToSupabase(docsList) {
-  if (!useSupabase || !supabase || !Array.isArray(docsList) || docsList.length === 0) return true;
+  if (!Array.isArray(docsList) || docsList.length === 0) return true;
+  if (typeof _pendingLocalDocIds !== 'undefined') {
+    docsList.forEach(function(d) { if (d && d.id) _pendingLocalDocIds.add(String(d.id)); });
+  }
+  if (!useSupabase || !supabase) return false;
   try {
     var activeEmpIds = new Set((DB.employees || []).map(function(e) { return String(e && e.id || '').toUpperCase().trim(); }).filter(Boolean));
     var rows = docsList.map(function(d) {
@@ -13095,6 +13063,9 @@ async function pushDoctorsSubsetToSupabase(docsList) {
       };
     });
     await upsertInBatches('doctors', rows, 200);
+    if (typeof _pendingLocalDocIds !== 'undefined') {
+      docsList.forEach(function(d) { if (d && d.id) _pendingLocalDocIds.delete(String(d.id)); });
+    }
     clearLocalAssignTo('doctors');
     clearLocalManagerName('doctors');
     return true;
